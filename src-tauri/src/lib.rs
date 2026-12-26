@@ -18,6 +18,8 @@ mod csv_io;
 mod error;
 mod generator;
 mod keepass_io;
+#[cfg(desktop)]
+mod mcp_http;
 mod merge;
 mod models;
 mod recovery;
@@ -91,21 +93,29 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            let is_mcp_build = state::BUILD_CHANNEL == Some("mcp");
             #[cfg(desktop)]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 // In development the `lados://` scheme is not installed system-wide
                 // yet; register it so the browser extension's link works under `tauri dev`.
-                let _ = app.deep_link().register_all();
+                // Skip in the parallel MCP build so official Lados keeps `lados://`.
+                if !is_mcp_build {
+                    let _ = app.deep_link().register_all();
+                }
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.handle().plugin(tauri_plugin_process::init())?;
             }
             let config_dir = app.path().app_config_dir()?;
             app.manage(AppState::new(config_dir, vault_from_arguments()));
-            // Make sure a pairing code exists before the autofill bridge can be reached, so Settings
-            // always has one to show.
-            let _ = app.state::<AppState>().autofill_token();
+            if is_mcp_build {
+                let _ = app.state::<AppState>().mcp_token();
+            } else {
+                // Make sure a pairing code exists before the autofill bridge can be reached, so Settings
+                // always has one to show.
+                let _ = app.state::<AppState>().autofill_token();
+            }
             #[cfg(desktop)]
             {
                 let available = tray::create(app.handle()).is_ok();
@@ -117,7 +127,13 @@ pub fn run() {
             }
             background::start(app.handle().clone());
             #[cfg(desktop)]
-            autofill_http::start(app.handle().clone());
+            {
+                if is_mcp_build {
+                    mcp_http::start(app.handle().clone());
+                } else {
+                    autofill_http::start(app.handle().clone());
+                }
+            }
             // Started at login: stay in the tray, with no window in the way.
             #[cfg(desktop)]
             if background_launch()

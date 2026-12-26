@@ -154,6 +154,9 @@ pub struct Settings {
     /// first use. It lives in this file in clear — anything running as the user can read it, which
     /// is why the *reveal* is confirmed in the app rather than trusted to this value alone.
     pub autofill_token: Option<String>,
+    /// Secret token for the local blind-metadata MCP bridge. Separate from `autofill_token` and
+    /// never grants access to password reveal endpoints.
+    pub mcp_token: Option<String>,
 }
 
 impl Settings {

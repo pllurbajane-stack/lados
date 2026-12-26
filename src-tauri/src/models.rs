@@ -222,6 +222,34 @@ impl UserTemplate {
     }
 }
 
+/// Helper for `Option<Option<T>>` patch fields so an omitted key deserializes as `None`
+/// (leave untouched) while an explicit JSON `null` deserializes as `Some(None)` (clear value).
+fn deserialize_some<'de, T, D>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// Non-secret metadata patch for blind edits (e.g. from the local MCP bridge).
+/// Deliberately omits `password`, `custom_fields`, `template`, and `schema_version`
+/// so callers can never read, clear, or overwrite secrets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EntryMetadataPatch {
+    pub title: Option<String>,
+    pub username: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub notes: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub expiration_date: Option<Option<NaiveDate>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub icon: Option<Option<Icon>>,
+}
+
 /// Everything the user can edit on an entry. Previous versions are kept in its history.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Zeroize)]
 #[serde(rename_all = "camelCase", default)]
@@ -822,6 +850,31 @@ impl Vault {
         Ok(true)
     }
 
+    /// Updates only non-secret metadata fields on an entry, preserving its password,
+    /// protected/custom fields, template, and history intact. Returns `false` when nothing changed.
+    pub fn update_entry_metadata(&mut self, id: Uuid, patch: EntryMetadataPatch) -> Result<bool> {
+        let mut content = self.entry(id)?.content.clone();
+        if let Some(title) = patch.title {
+            content.title = title;
+        }
+        if let Some(username) = patch.username {
+            content.username = username;
+        }
+        if let Some(url) = patch.url {
+            content.url = url;
+        }
+        if let Some(notes) = patch.notes {
+            content.notes = notes;
+        }
+        if let Some(expiration_date) = patch.expiration_date {
+            content.expiration_date = expiration_date;
+        }
+        if let Some(icon) = patch.icon {
+            content.icon = icon;
+        }
+        self.update_entry(id, content)
+    }
+
     pub fn move_entry(&mut self, id: Uuid, folder_id: Option<Uuid>) -> Result<()> {
         self.ensure_folder_exists(folder_id)?;
         let entry = self.entry_mut(id)?;
@@ -1274,5 +1327,43 @@ mod tests {
         let second = vault.add_custom_icon("b.png", "image/png", "AAAA".into());
         assert_eq!(first, second);
         assert_eq!(vault.custom_icons.len(), 1);
+    }
+
+    #[test]
+    fn metadata_patch_preserves_password_and_protected_custom_fields() {
+        let mut vault = Vault::new("Test").unwrap();
+        let mut entry_content = content("Old Title");
+        entry_content.password = "super-secret-pw".into();
+        entry_content.url = Some("https://old.example".into());
+        entry_content.notes = Some("Old note".into());
+        entry_content.custom_fields = vec![
+            CustomField::named("PIN", "9876", true),
+            CustomField::named("Hint", "Public", false),
+        ];
+        let id = vault.add_entry(None, entry_content).unwrap();
+
+        let patch: EntryMetadataPatch = serde_json::from_str(
+            r#"{
+                "title": "New Title",
+                "url": null,
+                "notes": "Updated note"
+            }"#,
+        )
+        .unwrap();
+
+        let changed = vault.update_entry_metadata(id, patch).unwrap();
+        assert!(changed);
+
+        let updated = vault.entry(id).unwrap();
+        assert_eq!(updated.content.title, "New Title");
+        assert_eq!(updated.content.username, "adria");
+        assert_eq!(updated.content.url, None);
+        assert_eq!(updated.content.notes.as_deref(), Some("Updated note"));
+        assert_eq!(updated.content.password, "super-secret-pw");
+        assert_eq!(updated.content.custom_fields.len(), 2);
+        assert_eq!(updated.content.custom_fields[0].value, "9876");
+        assert!(updated.content.custom_fields[0].protected);
+        assert_eq!(updated.history.len(), 1);
+        assert_eq!(updated.history[0].content.title, "Old Title");
     }
 }

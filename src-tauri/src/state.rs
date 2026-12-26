@@ -226,6 +226,44 @@ impl AppState {
         }
     }
 
+    // ----- Blind-metadata MCP bridge pairing -----
+
+    /// Secret token for the local MCP bridge. Separate from `autofill_token` and never grants
+    /// access to password reveal endpoints.
+    pub fn mcp_token(&self) -> Result<String> {
+        if let Some(token) = self.settings().mcp_token.clone() {
+            return Ok(token);
+        }
+        let generated = {
+            let key = Zeroizing::new(crypto::random_bytes::<32>()?);
+            key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        };
+        let mut token = generated.clone();
+        self.update_settings(|settings| {
+            token = settings.mcp_token.get_or_insert(generated).clone();
+        })?;
+        Ok(token)
+    }
+
+    /// Replaces the MCP bridge token so previous clients must re-read it.
+    #[allow(dead_code)]
+    pub fn reset_mcp_token(&self) -> Result<String> {
+        self.update_settings(|settings| settings.mcp_token = None)?;
+        self.mcp_token()
+    }
+
+    /// Whether a local MCP client presented the valid MCP bridge token.
+    #[allow(dead_code)]
+    pub fn mcp_paired(&self, given: Option<&str>) -> bool {
+        let Some(expected) = self.settings().mcp_token.clone() else {
+            return false;
+        };
+        match given {
+            Some(given) => constant_time_eq(given.as_bytes(), expected.as_bytes()),
+            None => false,
+        }
+    }
+
     /// Registers a reveal request; the interface answers it through `answer_reveal`.
     pub fn register_reveal(&self) -> (Uuid, mpsc::Receiver<bool>) {
         let (sender, receiver) = mpsc::channel();

@@ -1,0 +1,65 @@
+name: Build Lados MCP (Windows)
+
+# Builds a side-by-side "Lados MCP" Windows installer (identifier `com.lados.mcp`) that coexists
+# with official Lados (`com.lados.desktop`) without overwriting it, stealing `.lados` file
+# associations, stealing `lados://` deep links, or colliding with the browser autofill port 18765.
+#
+# Run manually from GitHub:
+#   GitHub -> Actions -> Build Lados MCP (Windows) -> Run workflow
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: mcp-windows-build
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build Lados MCP (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck frontend
+        run: npm run typecheck
+
+      - name: Run Rust tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build and test MCP server
+        working-directory: mcp-server
+        run: |
+          npm install
+          npm run build
+          npm test
+
+      - name: Build Lados MCP Windows installer
+        env:
+          # Marks this build as the parallel MCP edition: disables the official auto-updater,
+          # skips browser autofill port 18765, and starts the blind-metadata bridge on 127.0.0.1:18766.
+          LADOS_CHANNEL: mcp
+        run: npx tauri build --config .github/mcp.conf.json
+
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: lados-mcp-windows-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error

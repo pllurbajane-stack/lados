@@ -1,0 +1,23 @@
+{
+  "productName": "Lados MCP",
+  "identifier": "com.lados.mcp",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lados MCP"
+      }
+    ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "fileAssociations": []
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": []
+      }
+    }
+  }
+}
